@@ -6,6 +6,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from .diffusion import masked_mse, to_metres, to_model_units
 from .encoder import SceneEncoder
 from .layers import MLP
 
@@ -19,12 +20,14 @@ class BehaviorCloningMLP(nn.Module):
         d_model: int = 128,
         T_fut: int = 80,
         max_agents: int = 32,
+        traj_scale: float = 10.0,
     ):
         super().__init__()
         self.encoder = encoder
         self.d_model = d_model
         self.T_fut = T_fut
         self.max_agents = max_agents
+        self.traj_scale = traj_scale
 
         # Per-agent decoder: context -> T_fut * 2
         self.decoder = MLP(d_model, d_model * 2, T_fut * 2)
@@ -50,11 +53,9 @@ class BehaviorCloningMLP(nn.Module):
         pred = self.decoder(agent_context)  # [B, A, T_fut*2]
         pred = pred.reshape(B, A, T_fut, 2)
 
-        # MSE loss
-        loss = F.mse_loss(pred, agent_fut, reduction='none')
-        loss = loss * agent_fut_mask.unsqueeze(-1)
-
-        return loss.mean()
+        return masked_mse(
+            pred, to_model_units(agent_fut, agent_hist, self.traj_scale), agent_fut_mask
+        )
 
     def sample(
         self,
@@ -75,6 +76,7 @@ class BehaviorCloningMLP(nn.Module):
 
             pred = self.decoder(agent_context)
             pred = pred.reshape(B, A, self.T_fut, 2)
+            pred = to_metres(pred, agent_hist, self.traj_scale)
 
         # Repeat K times (deterministic)
         samples = pred.unsqueeze(1).expand(B, K, A, self.T_fut, 2)
@@ -93,12 +95,14 @@ class MultiModalRegressor(nn.Module):
         T_fut: int = 80,
         max_agents: int = 32,
         num_modes: int = 6,
+        traj_scale: float = 10.0,
     ):
         super().__init__()
         self.encoder = encoder
         self.d_model = d_model
         self.T_fut = T_fut
         self.max_agents = max_agents
+        self.traj_scale = traj_scale
         self.num_modes = num_modes
 
         # K trajectory heads
@@ -136,19 +140,15 @@ class MultiModalRegressor(nn.Module):
 
         traj_preds = torch.stack(traj_preds, dim=1)  # [B, num_modes, A, T_fut, 2]
 
-        # Compute loss for each mode
-        gt = agent_fut.unsqueeze(1)  # [B, 1, A, T_fut, 2]
-        loss_per_mode = F.mse_loss(traj_preds, gt, reduction='none')  # [B, num_modes, A, T, 2]
+        # Mean squared error of each mode over the scene's valid steps
+        gt = to_model_units(agent_fut, agent_hist, self.traj_scale).unsqueeze(1)
+        mask = agent_fut_mask[:, None, :, :, None].float()
+        loss_per_mode = ((traj_preds - gt) ** 2 * mask).sum(dim=(2, 3, 4))
+        loss_per_mode = loss_per_mode / (2 * mask.sum(dim=(2, 3, 4))).clamp(min=1)
 
-        # Mask
-        loss_per_mode = loss_per_mode * agent_fut_mask.unsqueeze(1).unsqueeze(-1)
-        loss_per_mode = loss_per_mode.mean(dim=(2, 3, 4))  # [B, num_modes]
-
-        # Winner-takes-all: select best mode for each batch
-        best_mode = loss_per_mode.argmin(dim=1)  # [B]
-        best_loss = loss_per_mode.gather(1, best_mode.unsqueeze(1)).squeeze(1)
-
-        return best_loss.mean()
+        # Winner takes all: only the best mode of each scene is regressed. The mode
+        # probabilities have no loss term, so they are not calibrated.
+        return loss_per_mode.min(dim=1).values.mean()
 
     def sample(
         self,
@@ -178,9 +178,11 @@ class MultiModalRegressor(nn.Module):
                 traj_preds.append(pred)
 
             samples = torch.stack(traj_preds, dim=1)  # [B, K, A, T_fut, 2]
+            samples = to_metres(samples, agent_hist.unsqueeze(1), self.traj_scale)
 
-            # Scores: mode logits softmax (as confidence)
-            scores = F.softmax(logits, dim=-1).max(dim=-1)[0]  # [B, A]
-            scores = scores.mean(dim=1, keepdim=True).expand(B, K)  # [B, K]
+            # Scene-level mode probability: average over the scene's agents
+            agents = agent_hist_mask.any(dim=2, keepdim=True)
+            probs = (F.softmax(logits, dim=-1) * agents).sum(dim=1) / agents.sum(dim=1)
+            scores = probs[:, :K]  # [B, K]
 
         return samples, scores

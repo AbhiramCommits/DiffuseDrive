@@ -59,7 +59,7 @@ class AgentHistoryEncoder(nn.Module):
         B, A, T, _ = hist.shape
 
         # Reshape for conv1d: [B*A, 5, T]
-        x = hist.reshape(B * A, -1, T)  # [B*A, 5, T]
+        x = hist.reshape(B * A, T, -1).transpose(1, 2)  # [B*A, 5, T]
         x = torch.relu(self.conv(x))
         x = torch.relu(self.conv2(x))  # [B*A, d_out, T]
 

@@ -1,6 +1,7 @@
 """Training CLI entrypoint."""
 
 import argparse
+import json
 import logging
 from pathlib import Path
 
@@ -32,6 +33,7 @@ def main():
     parser.add_argument("--config", required=True, help="Config path")
     parser.add_argument("--model", default="diffusion", help="Model: diffusion, bc, mixture")
     parser.add_argument("--out", default="runs/default", help="Output directory")
+    parser.add_argument("--time-position", action="store_true", help="see ModelConfig")
     parser.add_argument("--resume-from", default=None, help="Resume from checkpoint")
     args = parser.parse_args()
 
@@ -41,6 +43,7 @@ def main():
     # Load config
     cfg = load_config(args.config)
     cfg.model.model = args.model
+    cfg.model.time_position |= args.time_position
     cfg.output_dir = args.out
     cfg.train.resume_from = args.resume_from
 
@@ -63,17 +66,18 @@ def main():
 
     # Build dataset
     logger.info(f"Building dataset ({cfg.data.source})")
-    train_dataset = build_dataset(cfg.data)
+    train_dataset = build_dataset(cfg.data, "train")
 
     # Build validation dataset
-    val_dataset = build_dataset(cfg.data)
+    val_dataset = build_dataset(cfg.data, "val")
 
     # Build dataloaders
     train_loader = DataLoader(
         train_dataset,
         batch_size=cfg.data.batch_size,
         collate_fn=collate_batch,
-        num_workers=0,
+        num_workers=cfg.data.num_workers,
+        persistent_workers=cfg.data.num_workers > 0,
         pin_memory=True,
         shuffle=True,
     )
@@ -82,7 +86,8 @@ def main():
         val_dataset,
         batch_size=cfg.data.batch_size,
         collate_fn=collate_batch,
-        num_workers=0,
+        num_workers=cfg.data.num_workers,
+        persistent_workers=cfg.data.num_workers > 0,
         pin_memory=True,
         shuffle=False,
     )
@@ -146,7 +151,18 @@ def main():
 
         # Validate
         if is_main_process() and (epoch + 1) % (cfg.train.val_every // len(train_loader) + 1) == 0:
-            val_loss = validate(model, val_loader, cfg, device)
+            # Score the averaged weights, which are the ones evaluation uses, with the same
+            # noise every time so that epochs are comparable.
+            live = {k: v.clone() for k, v in model.state_dict().items()}
+            if ema is not None:
+                ema.restore()
+            with torch.random.fork_rng(devices=[device] if device.type == "cuda" else []):
+                torch.manual_seed(cfg.train.seed)
+                val_loss = validate(model, val_loader, cfg, device)
+            model.load_state_dict(live)
+            with open(metrics_file, "a") as f:
+                f.write(json.dumps({"step": global_step, "epoch": epoch, "val_loss": val_loss}))
+                f.write("\n")
             logger.info(f"Epoch {epoch + 1} val loss: {val_loss:.4f}")
 
             # Save checkpoint

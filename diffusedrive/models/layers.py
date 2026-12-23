@@ -105,19 +105,15 @@ class MultiHeadAttention(nn.Module):
         K = K.reshape(batch_size, seq_k, self.num_heads, self.d_k).transpose(1, 2)
         V = V.reshape(batch_size, seq_k, self.num_heads, self.d_k).transpose(1, 2)
 
-        # Scaled dot-product attention
-        scores = torch.matmul(Q, K.transpose(-2, -1)) / math.sqrt(self.d_k)
-
-        # Apply key_padding_mask
+        mask = None
         if key_padding_mask is not None:
-            # key_padding_mask: [batch, seq_k] -> [batch, 1, 1, seq_k]
-            mask = key_padding_mask.unsqueeze(1).unsqueeze(2)
-            scores = scores.masked_fill(mask, float('-inf'))
-
-        attn_weights = F.softmax(scores, dim=-1)
-        attn_weights = self.dropout(attn_weights)
-
-        output = torch.matmul(attn_weights, V)  # [batch, num_heads, seq_q, d_k]
+            # Rows with nothing to attend to (a scene without map) would give NaN; let those
+            # attend to the padding, which encodes to a constant.
+            empty = key_padding_mask.all(dim=1, keepdim=True)
+            mask = (~key_padding_mask | empty)[:, None, None, :]
+        output = F.scaled_dot_product_attention(
+            Q, K, V, attn_mask=mask, dropout_p=self.dropout.p if self.training else 0.0
+        )  # [batch, num_heads, seq_q, d_k]
         output = output.transpose(1, 2).reshape(batch_size, seq_q, self.d_model)
         output = self.W_o(output)
 

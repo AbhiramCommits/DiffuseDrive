@@ -25,7 +25,9 @@ htmlcov/
 .ruff_cache/
 
 runs/
-results/
+results/*
+!results/av2/
+/data/
 tests/fixtures/
 
 *.npz

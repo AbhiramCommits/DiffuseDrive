@@ -5,7 +5,6 @@ from typing import Optional, Tuple
 
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 
 from .layers import MLP, FiLMBlock, MultiHeadAttention, RMSNorm, sinusoidal_embedding
 
@@ -27,32 +26,37 @@ def extract_into_tensor(arr: torch.Tensor, timesteps: torch.Tensor, broadcast_sh
     return res.expand(broadcast_shape)
 
 
-class DiffusionSchedule:
+def to_model_units(fut: torch.Tensor, hist: torch.Tensor, scale: float) -> torch.Tensor:
+    """Future positions relative to each agent's last observed position, divided by ``scale``."""
+    return (fut - hist[..., -1:, :2]) / scale
+
+
+def to_metres(x: torch.Tensor, hist: torch.Tensor, scale: float) -> torch.Tensor:
+    """Inverse of :func:`to_model_units`."""
+    return x * scale + hist[..., -1:, :2]
+
+
+def masked_mse(pred: torch.Tensor, target: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+    """Mean squared error over the valid steps only."""
+    mask = mask.unsqueeze(-1).expand_as(pred)
+    return ((pred - target) ** 2 * mask).sum() / mask.sum().clamp(min=1)
+
+
+class DiffusionSchedule(nn.Module):
     """Diffusion schedule (alpha, beta, etc.)."""
 
     def __init__(self, timesteps: int = 1000):
+        super().__init__()
         betas = cosine_beta_schedule(timesteps)
-        alphas = 1.0 - betas
-        alphas_cumprod = torch.cumprod(alphas, dim=0)
-
-        self.register_buffer = lambda name, tensor: setattr(self, name, tensor)
-
-        self.betas = betas
-        self.alphas = alphas
-        self.alphas_cumprod = alphas_cumprod
-        alphas_cumprod_prev = torch.cat([torch.ones(1), alphas_cumprod[:-1]], dim=0)
-        self.alphas_cumprod_prev = alphas_cumprod_prev
-        self.sqrt_alphas_cumprod = torch.sqrt(alphas_cumprod)
-        self.sqrt_one_minus_alphas_cumprod = torch.sqrt(1.0 - alphas_cumprod)
-        self.sqrt_recip_alphas_cumprod = torch.sqrt(1.0 / alphas_cumprod)
-        self.sqrt_recipm1_alphas_cumprod = torch.sqrt(1.0 / alphas_cumprod - 1.0)
-
-        # Posterior variance
-        posterior_variance = (betas * (1.0 - alphas_cumprod_prev) / (1.0 - alphas_cumprod))
-        self.posterior_variance = posterior_variance
-        self.posterior_log_variance_clipped = torch.log(torch.clamp(posterior_variance, min=1e-20))
-        self.posterior_mean_coef1 = betas * torch.sqrt(alphas_cumprod_prev) / (1.0 - alphas_cumprod)
-        self.posterior_mean_coef2 = (1.0 - alphas_cumprod_prev) * torch.sqrt(alphas) / (1.0 - alphas_cumprod)
+        alphas_cumprod = torch.cumprod(1.0 - betas, dim=0)
+        # Buffers so that they move with the model; not saved, since they are recomputed.
+        for name, value in {
+            "betas": betas,
+            "alphas_cumprod": alphas_cumprod,
+            "sqrt_alphas_cumprod": torch.sqrt(alphas_cumprod),
+            "sqrt_one_minus_alphas_cumprod": torch.sqrt(1.0 - alphas_cumprod),
+        }.items():
+            self.register_buffer(name, value, persistent=False)
 
     def q_sample(self, x_0: torch.Tensor, t: torch.Tensor, noise: torch.Tensor) -> torch.Tensor:
         """Forward diffusion: x_t = sqrt(alpha_t) * x_0 + sqrt(1-alpha_t) * noise."""
@@ -75,8 +79,10 @@ class DenoiserTransformer(nn.Module):
         max_agents: int = 32,
         T_fut: int = 80,
         objective: str = "epsilon",
+        time_position: bool = False,
     ):
         super().__init__()
+        self.time_position = time_position
 
         self.d_model = d_model
         self.max_agents = max_agents
@@ -142,6 +148,10 @@ class DenoiserTransformer(nn.Module):
         # Add agent context to each timestep
         x_emb = x_emb + agent_context.unsqueeze(2)  # [B, A, T, d_model]
 
+        if self.time_position:
+            steps = torch.arange(T, device=x_t.device, dtype=torch.float32)
+            x_emb = x_emb + sinusoidal_embedding(steps, self.d_model)
+
         # Flatten to sequence: [B, A*T, d_model]
         x_flat = x_emb.reshape(B, A * T, self.d_model)
 
@@ -181,12 +191,14 @@ class DiffusionModel(nn.Module):
         denoiser: DenoiserTransformer,
         timesteps: int = 1000,
         objective: str = "epsilon",
+        traj_scale: float = 10.0,
     ):
         super().__init__()
         self.encoder = encoder
         self.denoiser = denoiser
         self.schedule = DiffusionSchedule(timesteps)
         self.objective = objective
+        self.traj_scale = traj_scale
 
     def forward(
         self,
@@ -211,22 +223,17 @@ class DiffusionModel(nn.Module):
         t = torch.randint(0, len(self.schedule.betas), (B,), device=device)
 
         # Sample random noise
-        noise = torch.randn_like(agent_fut)
+        x_0 = to_model_units(agent_fut, agent_hist, self.traj_scale)
+        noise = torch.randn_like(x_0)
 
         # Forward diffusion
-        x_t = self.schedule.q_sample(agent_fut, t, noise)
+        x_t = self.schedule.q_sample(x_0, t, noise)
 
         # Predict noise
         agent_mask = agent_hist_mask.any(dim=2)  # [B, A]
         pred = self.denoiser(x_t, t, scene_cond, agent_context, agent_mask)
 
-        # MSE loss
-        loss = F.mse_loss(pred, noise, reduction='none')
-
-        # Mask padded agents
-        loss = loss * agent_fut_mask.unsqueeze(-1)
-
-        return loss.mean()
+        return masked_mse(pred, noise, agent_fut_mask)
 
     def sample(
         self,
@@ -235,47 +242,19 @@ class DiffusionModel(nn.Module):
         agent_type: torch.Tensor,
         map_polylines: torch.Tensor,
         map_mask: torch.Tensor,
-        num_steps: int = 1000,
+        num_steps: int = 50,
+        eta: float = 0.0,
     ) -> torch.Tensor:
-        """DDPM sampling."""
-        B, A, _, _ = agent_hist.shape
-        device = agent_hist.device
+        """Sample one future per scene in ``num_steps`` denoising steps.
 
-        # Encode scene
-        scene_cond, agent_context = self.encoder(
-            agent_hist, agent_hist_mask, agent_type, map_polylines, map_mask
-        )
+        ``eta = 0`` is DDIM (deterministic given the initial noise); ``eta = 1`` is DDPM
+        ancestral sampling on the same subset of timesteps.
+        """
+        return self.sample_k(
+            agent_hist, agent_hist_mask, agent_type, map_polylines, map_mask, 1, num_steps, eta
+        )[0][:, 0]
 
-        # Start from noise
-        x_t = torch.randn(B, A, self.denoiser.T_fut, 2, device=device)
-        agent_mask = agent_hist_mask.any(dim=2)
-
-        # Reverse diffusion
-        step_size = len(self.schedule.betas) // num_steps
-        for i in range(len(self.schedule.betas) - 1, 0, -step_size):
-            t = torch.full((B,), i, dtype=torch.long, device=device)
-
-            # Predict noise
-            with torch.no_grad():
-                noise_pred = self.denoiser(x_t, t, scene_cond, agent_context, agent_mask)
-
-            # DDPM step
-            alpha_prev = self.schedule.alphas[i - step_size]
-
-            x_0_pred = (x_t - torch.sqrt(1 - self.schedule.alphas_cumprod[i]) * noise_pred) / torch.sqrt(self.schedule.alphas_cumprod[i])
-            x_0_pred = torch.clamp(x_0_pred, -20, 20)
-
-            if i > 0:
-                noise = torch.randn_like(x_t)
-                x_t = (
-                    torch.sqrt(alpha_prev) * x_0_pred +
-                    torch.sqrt(1 - alpha_prev) * noise
-                )
-            else:
-                x_t = x_0_pred
-
-        return x_t
-
+    @torch.no_grad()
     def sample_k(
         self,
         agent_hist: torch.Tensor,
@@ -285,19 +264,38 @@ class DiffusionModel(nn.Module):
         map_mask: torch.Tensor,
         K: int = 6,
         num_steps: int = 50,
+        eta: float = 0.0,
     ) -> Tuple[torch.Tensor, torch.Tensor]:
-        """Sample K diverse futures."""
-        samples = []
+        """Sample K joint futures per scene: [B, K, A, T_fut, 2]. Scores are uniform."""
+        B, A = agent_hist.shape[:2]
+        device = agent_hist.device
+        scene_cond, agent_context = self.encoder(
+            agent_hist, agent_hist_mask, agent_type, map_polylines, map_mask
+        )
+        scene_cond = scene_cond.repeat_interleave(K, dim=0)
+        agent_context = agent_context.repeat_interleave(K, dim=0)
+        agent_mask = agent_hist_mask.any(dim=2).repeat_interleave(K, dim=0)
 
-        for _ in range(K):
-            sample = self.sample(
-                agent_hist, agent_hist_mask, agent_type, map_polylines, map_mask, num_steps
+        x = torch.randn(B * K, A, self.denoiser.T_fut, 2, device=device)
+        total = len(self.schedule.betas)
+        # The signal is almost zero at the very last level, where estimating x_0 divides by it.
+        first = int(0.98 * (total - 1))
+        steps = torch.linspace(first, 0, min(num_steps, first + 1)).round().long().tolist()
+        for i, t in enumerate(steps):
+            t_batch = torch.full((B * K,), t, dtype=torch.long, device=device)
+            eps = self.denoiser(x, t_batch, scene_cond, agent_context, agent_mask).float()
+            a_t = self.schedule.alphas_cumprod[t]
+            last = i + 1 == len(steps)
+            a_prev = torch.ones_like(a_t) if last else self.schedule.alphas_cumprod[steps[i + 1]]
+            x_0 = (x - torch.sqrt(1 - a_t) * eps) / torch.sqrt(a_t)
+            x_0 = torch.clamp(x_0, -20, 20)
+            eps = (x - torch.sqrt(a_t) * x_0) / torch.sqrt(1 - a_t)
+            sigma = eta * torch.sqrt((1 - a_prev) / (1 - a_t) * (1 - a_t / a_prev))
+            x = (
+                torch.sqrt(a_prev) * x_0
+                + torch.sqrt(torch.clamp(1 - a_prev - sigma**2, min=0)) * eps
+                + sigma * torch.randn_like(x)
             )
-            samples.append(sample)
-
-        samples = torch.stack(samples, dim=1)  # [B, K, A, T_fut, 2]
-
-        # Score placeholder (uniform for now)
-        scores = torch.zeros(samples.shape[0], K, device=samples.device)
-
-        return samples, scores
+        x = x.reshape(B, K, A, self.denoiser.T_fut, 2)
+        samples = to_metres(x, agent_hist.unsqueeze(1), self.traj_scale)
+        return samples, torch.zeros(B, K, device=device)
