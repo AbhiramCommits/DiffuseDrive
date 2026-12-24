@@ -41,3 +41,4 @@ tests/fixtures/
 
 ddsim.*.so
 build_cmake/
+.venv/
