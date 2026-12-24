@@ -2,6 +2,7 @@
 
 import json
 import logging
+import math
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -53,7 +54,8 @@ def create_cosine_schedule_with_warmup(
     def lr_lambda(current_step):
         if current_step < num_warmup_steps:
             return float(current_step) / float(max(1, num_warmup_steps))
-        return max(0.0, float(num_training_steps - current_step) / float(max(1, num_training_steps - num_warmup_steps)))
+        progress = (current_step - num_warmup_steps) / max(1, num_training_steps - num_warmup_steps)
+        return 0.5 * (1.0 + math.cos(math.pi * min(1.0, progress)))
 
     return LambdaLR(optimizer, lr_lambda)
 
@@ -167,6 +169,15 @@ def validate(
             num_batches += 1
 
     return total_loss / num_batches
+
+
+def load_weights(model: nn.Module, path: Path, device: torch.device) -> dict:
+    """Load a checkpoint for inference, using the averaged (EMA) weights when present."""
+    checkpoint = torch.load(path, map_location=device)
+    model.load_state_dict(checkpoint["model_state"])
+    if "ema_state" in checkpoint:
+        model.load_state_dict(checkpoint["ema_state"]["shadow"], strict=False)
+    return checkpoint
 
 
 def save_checkpoint(

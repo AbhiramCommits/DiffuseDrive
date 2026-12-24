@@ -48,10 +48,9 @@ class SamplingPlanner:
                 samples[k, ego_idx+1:, :self.planning_horizon],
             ], axis=0)
 
-            if goal is None:
-                goal = ego_trajs[k, -1]  # Final position as goal
-
-            cost = total_cost(ego_trajs[k], other_trajs, goal, (-100, 100, -100, 100))
+            # Without a goal there is no progress term.
+            target = ego_trajs[k, -1] if goal is None else goal
+            cost = total_cost(ego_trajs[k], other_trajs, target, (-100, 100, -100, 100))
             scores.append(cost)
 
         # Pick lowest cost

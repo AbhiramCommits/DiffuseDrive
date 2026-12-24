@@ -25,7 +25,9 @@ htmlcov/
 .ruff_cache/
 
 runs/
-results/
+results/*
+!results/av2/
+/data/
 tests/fixtures/
 
 *.npz
@@ -39,3 +41,4 @@ tests/fixtures/
 
 ddsim.*.so
 build_cmake/
+.venv/

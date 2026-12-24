@@ -33,6 +33,7 @@ def build_model(cfg) -> nn.Module:
             max_agents=cfg.model.max_agents,
             T_fut=cfg.data.T_fut,
             objective=cfg.model.objective,
+            time_position=cfg.model.time_position,
         )
 
         model = DiffusionModel(
@@ -40,6 +41,7 @@ def build_model(cfg) -> nn.Module:
             denoiser=denoiser,
             timesteps=cfg.model.diffusion_steps,
             objective=cfg.model.objective,
+            traj_scale=cfg.model.traj_scale,
         )
 
     elif cfg.model.model == "bc":
@@ -48,6 +50,7 @@ def build_model(cfg) -> nn.Module:
             d_model=cfg.model.d_model,
             T_fut=cfg.data.T_fut,
             max_agents=cfg.model.max_agents,
+            traj_scale=cfg.model.traj_scale,
         )
 
     elif cfg.model.model == "mixture":
@@ -57,6 +60,7 @@ def build_model(cfg) -> nn.Module:
             T_fut=cfg.data.T_fut,
             max_agents=cfg.model.max_agents,
             num_modes=6,
+            traj_scale=cfg.model.traj_scale,
         )
 
     else:

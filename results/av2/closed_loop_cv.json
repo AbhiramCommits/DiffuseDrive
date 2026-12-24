@@ -1,0 +1,40 @@
+{
+  "episodes": 500,
+  "replan_steps": 5,
+  "uses_goal": false,
+  "collision": {
+    "mean": 0.17,
+    "ci_low": 0.14,
+    "ci_high": 0.20204999999999998
+  },
+  "collision_not_from_behind": {
+    "mean": 0.092,
+    "ci_low": 0.068,
+    "ci_high": 0.116
+  },
+  "offroad": {
+    "mean": 0.052,
+    "ci_low": 0.032,
+    "ci_high": 0.07204999999999995
+  },
+  "progress_m": {
+    "mean": 33.315694083615526,
+    "ci_low": 30.59721450428724,
+    "ci_high": 35.94638498956487
+  },
+  "final_distance_to_recording_m": {
+    "mean": 8.956600715498237,
+    "ci_low": 8.164343140291459,
+    "ci_high": 9.792747851707821
+  },
+  "rms_accel_mps2": {
+    "mean": 0.0765248799872262,
+    "ci_low": 0.06982373969600472,
+    "ci_high": 0.08408693174865259
+  },
+  "rms_jerk_mps3": {
+    "mean": 0.7715997327219438,
+    "ci_low": 0.7040324900404934,
+    "ci_high": 0.847847474705733
+  }
+}

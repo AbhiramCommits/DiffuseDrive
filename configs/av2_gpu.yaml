@@ -1,0 +1,41 @@
+# Argoverse 2 motion forecasting on one 24 GB GPU
+data:
+  source: av2
+  data_root: data/av2
+  num_train_scenes: 40000
+  num_val_scenes: 5000
+  batch_size: 32
+  num_workers: 8
+  T_hist: 50
+  T_fut: 60
+  max_agents: 24
+  max_polylines: 128
+  train_center: mixed
+  val_center: focal
+
+model:
+  model: diffusion
+  d_model: 256
+  num_layers: 4
+  num_heads: 8
+  ff_dim: 1024
+  dropout: 0.1
+  polyline_dim: 128
+  encoder_layers: 4
+  diffusion_steps: 1000
+  traj_scale: 10.0
+
+train:
+  num_epochs: 16
+  learning_rate: 3e-4
+  weight_decay: 1e-4
+  warmup_steps: 1000
+  gradient_clip_norm: 1.0
+  log_every: 50
+  val_every: 1000
+  amp: true
+  amp_dtype: bfloat16
+  ema_decay: 0.999
+  seed: 42
+
+output_dir: runs/av2

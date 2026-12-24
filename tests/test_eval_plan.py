@@ -244,7 +244,16 @@ def test_evaluate_harness_end_to_end(tmp_path):
     torch.save({"model_state": model.state_dict()}, ckpt)
 
     result = evaluate(str(ckpt), str(cfg_path), K=2, num_steps=2)
-    assert set(result) == {"minADE_k", "minFDE_k", "miss_rate", "collision_rate"}
+    assert result.pop("scenes_per_second")["mean"] > 0
+    assert set(result) == {
+        "minADE_k",
+        "minFDE_k",
+        "miss_rate",
+        "joint_minADE_k",
+        "joint_minFDE_k",
+        "collision_rate",
+        "collision_rate_ground_truth",
+    }
     for stats in result.values():
         assert np.isfinite(stats["mean"])
         assert stats["ci_low"] <= stats["mean"] <= stats["ci_high"]

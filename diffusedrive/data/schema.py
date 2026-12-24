@@ -103,8 +103,8 @@ def normalize_scene(sample: Dict[str, Any]) -> Dict[str, Any]:
     # Get ego position and heading at t=0
     ego_idx = sample["ego_index"]
     ego_pos = sample["agent_hist"][ego_idx, -1, :2]  # last history frame
-    ego_heading = np.arctan2(sample["agent_hist"][ego_idx, -1, 2],
-                              sample["agent_hist"][ego_idx, -1, 3])
+    ego_heading = np.arctan2(sample["agent_hist"][ego_idx, -1, 3],
+                             sample["agent_hist"][ego_idx, -1, 2])
 
     # Rotation matrix
     c, s = np.cos(ego_heading), np.sin(ego_heading)
@@ -154,5 +154,5 @@ def denormalize_scene(sample: Dict[str, Any], pred: np.ndarray) -> np.ndarray:
     R = np.array([[c, s], [-s, c]])
 
     # pred is [A, T, 2] in ego frame
-    pred = pred @ R.T + ego_pos[None, None, :]
+    pred = pred @ R + ego_pos[None, None, :]
     return pred
