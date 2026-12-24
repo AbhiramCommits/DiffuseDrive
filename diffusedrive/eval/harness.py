@@ -67,7 +67,7 @@ def evaluate(
     device: str | None = None,
     model_name: str | None = None,
     eta: float = 0.0,
-    time_position: bool = False,
+    time_position: bool = True,
 ) -> dict:
     """Metrics with 95% bootstrap intervals over scenes. ``model_name="cv"`` needs no weights."""
     np.random.seed(seed)
@@ -75,7 +75,7 @@ def evaluate(
     device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
     cfg = load_config(cfg_path)
     cfg.model.model = model_name or cfg.model.model
-    cfg.model.time_position |= time_position
+    cfg.model.time_position &= time_position
     model = None
     if cfg.model.model != "cv":
         model = build_model(cfg).to(device).eval()

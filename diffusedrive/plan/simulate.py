@@ -147,7 +147,7 @@ def main():
     parser.add_argument("--episodes", type=int, default=500)
     parser.add_argument("--replan", type=int, default=5)
     parser.add_argument("--goal", action="store_true", help="give diffusion the recorded endpoint")
-    parser.add_argument("--time-position", action="store_true")
+    parser.add_argument("--no-time-position", action="store_true")
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
 
@@ -160,7 +160,7 @@ def main():
     elif args.planner != "recording":
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         cfg.model.model = args.planner
-        cfg.model.time_position |= args.time_position
+        cfg.model.time_position &= not args.no_time_position
         model = build_model(cfg).to(device).eval()
         load_weights(model, args.ckpt, device)
         planner = (BCPlanner if args.planner == "bc" else SamplingPlanner)(model)

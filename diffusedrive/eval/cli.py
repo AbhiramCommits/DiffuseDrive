@@ -15,7 +15,7 @@ def main():
     parser.add_argument("--K", type=int, default=6, help="Number of samples")
     parser.add_argument("--steps", type=int, default=50, help="Diffusion steps")
     parser.add_argument("--eta", type=float, default=0.0, help="0 = DDIM, 1 = DDPM")
-    parser.add_argument("--time-position", action="store_true", help="see ModelConfig")
+    parser.add_argument("--no-time-position", action="store_true", help="see ModelConfig")
     parser.add_argument("--out", required=True, help="Output JSON path")
     args = parser.parse_args()
 
@@ -26,7 +26,7 @@ def main():
         num_steps=args.steps,
         model_name=args.model,
         eta=args.eta,
-        time_position=args.time_position,
+        time_position=not args.no_time_position,
     )
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)

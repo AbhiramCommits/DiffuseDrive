@@ -33,7 +33,7 @@ def main():
     parser.add_argument("--config", required=True, help="Config path")
     parser.add_argument("--model", default="diffusion", help="Model: diffusion, bc, mixture")
     parser.add_argument("--out", default="runs/default", help="Output directory")
-    parser.add_argument("--time-position", action="store_true", help="see ModelConfig")
+    parser.add_argument("--no-time-position", action="store_true", help="see ModelConfig")
     parser.add_argument("--resume-from", default=None, help="Resume from checkpoint")
     args = parser.parse_args()
 
@@ -43,7 +43,7 @@ def main():
     # Load config
     cfg = load_config(args.config)
     cfg.model.model = args.model
-    cfg.model.time_position |= args.time_position
+    cfg.model.time_position &= not args.no_time_position
     cfg.output_dir = args.out
     cfg.train.resume_from = args.resume_from
 

@@ -27,7 +27,7 @@ class DataConfig:
 @dataclass
 class ModelConfig:
     model: str = "diffusion"  # diffusion | bc | mixture
-    objective: str = "ddpm"  # ddpm | flow
+    objective: str = "ddpm"  # the only one implemented
     d_model: int = 128
     num_layers: int = 4
     num_heads: int = 4
@@ -42,8 +42,8 @@ class ModelConfig:
     beta_schedule: str = "cosine"
     # Metres per model unit. Futures are predicted relative to each agent's last position.
     traj_scale: float = 10.0
-    # Tells the denoiser which future step each token is. Off in the original design.
-    time_position: bool = False
+    # Tells the denoiser which future step each token is. Without it the model does not work.
+    time_position: bool = True
 
 
 @dataclass
@@ -67,7 +67,7 @@ class TrainConfig:
 class PlannerConfig:
     planner: str = "diffusion"  # diffusion | bc | cv
     num_samples: int = 6
-    sampler: str = "ddim"  # ddim | ddpm | flow
+    sampler: str = "ddim"  # ddim | ddpm
     sampler_steps: int = 20
     planning_horizon: int = 10  # steps
     replan_freq: int = 1
